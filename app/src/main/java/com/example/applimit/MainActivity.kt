@@ -200,7 +200,8 @@ class MainActivity : Activity() {
     /** 저장된 설정과 오늘 남은 시간을 팝업으로 보여 줍니다. */
     private fun showStatus() {
         val limited = allItems.filter { LimitStore.getLimitMinutes(this, it.pkg) > 0 }
-        val body = if (limited.isEmpty()) {
+        val warning = if (isServiceEnabled()) "" else "⚠ 접근성 권한이 꺼져 있어 사용 시간이 기록되지 않습니다.\n\n"
+        val body = warning + if (limited.isEmpty()) {
             "설정된 앱이 없습니다."
         } else {
             limited.joinToString("\n\n") { item ->
@@ -216,6 +217,15 @@ class MainActivity : Activity() {
             .setMessage(body)
             .setPositiveButton("닫기", null)
             .show()
+    }
+
+    /** 접근성 서비스(LimitService)가 켜져 있는지 확인합니다. */
+    private fun isServiceEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        return enabled.contains("$packageName/${LimitService::class.java.name}") ||
+            enabled.contains("$packageName/.LimitService")
     }
 
     private inner class AppAdapter : BaseAdapter() {
