@@ -36,7 +36,7 @@ class MainActivity : Activity() {
         }
 
         root.addView(Button(this).apply {
-            text = "1. 접근성 권한 켜기"
+            text = "접근성 권한 켜기"
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         })
 
@@ -48,6 +48,24 @@ class MainActivity : Activity() {
 
         val list = ListView(this)
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bottom.addView(
+            Button(this).apply {
+                text = "현황 보기"
+                setOnClickListener { showStatus() }
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        bottom.addView(
+            Button(this).apply {
+                text = "저장"
+                setOnClickListener { confirmSave() }
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        root.addView(bottom)
+
         setContentView(root)
 
         loadApps()
@@ -68,6 +86,7 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    /** 저장된 설정으로 앱 목록을 만듭니다. */
     private fun loadApps() {
         val pm = packageManager
         allItems.clear()
@@ -95,11 +114,15 @@ class MainActivity : Activity() {
         listAdapter.notifyDataSetChanged()
     }
 
-    /** 분을 "00시간 00분" 형식으로 바꿉니다. 0이면 제한 없음. */
-    private fun formatLimit(minutes: Int): String =
-        if (minutes == 0) "제한 없음"
-        else String.format("%02d시간 %02d분", minutes / 60, minutes % 60)
+    /** 분을 "00시간 00분" 형식으로 바꿉니다. */
+    private fun formatTime(minutes: Int): String =
+        String.format("%02d시간 %02d분", minutes / 60, minutes % 60)
 
+    /** 한도 표시용. 0이면 제한 없음. */
+    private fun formatLimit(minutes: Int): String =
+        if (minutes == 0) "제한 없음" else formatTime(minutes)
+
+    /** 한도를 고르기만 하고, 저장은 저장 버튼에서 합니다. */
     private fun pickLimit(item: AppItem) {
         val options = (0..180 step 5).toList()
         val labels = options.map { formatLimit(it) }.toTypedArray()
@@ -108,9 +131,52 @@ class MainActivity : Activity() {
             .setTitle(item.label)
             .setItems(labels) { _, which ->
                 item.limit = options[which]
-                LimitStore.setLimitMinutes(this, item.pkg, item.limit)
                 listAdapter.notifyDataSetChanged()
             }
+            .show()
+    }
+
+    /** 선택한 설정을 보여 주고 확인을 받은 뒤 저장합니다. */
+    private fun confirmSave() {
+        val selected = allItems.filter { it.limit > 0 }
+        val body = if (selected.isEmpty()) {
+            "설정된 앱이 없습니다.\n확인하면 모든 앱의 제한이 해제됩니다."
+        } else {
+            selected.joinToString("\n") { "${it.label}  ·  하루 ${formatLimit(it.limit)}" }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("이렇게 저장할까요?")
+            .setMessage(body)
+            .setPositiveButton("확인") { _, _ ->
+                allItems.forEach { LimitStore.setLimitMinutes(this, it.pkg, it.limit) }
+                AlertDialog.Builder(this)
+                    .setMessage("저장되었습니다")
+                    .setPositiveButton("확인", null)
+                    .show()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    /** 저장된 설정과 오늘 남은 시간을 팝업으로 보여 줍니다. */
+    private fun showStatus() {
+        val limited = allItems.filter { LimitStore.getLimitMinutes(this, it.pkg) > 0 }
+        val body = if (limited.isEmpty()) {
+            "설정된 앱이 없습니다."
+        } else {
+            limited.joinToString("\n\n") { item ->
+                val limit = LimitStore.getLimitMinutes(this, item.pkg)
+                val usedMinutes = (LimitStore.getUsedMillis(this, item.pkg) / 60_000L).toInt()
+                val remain = (limit - usedMinutes).coerceAtLeast(0)
+                "${item.label}\n한도 ${formatTime(limit)}  ·  남은 시간 ${formatTime(remain)}"
+            }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("설정 현황")
+            .setMessage(body)
+            .setPositiveButton("닫기", null)
             .show()
     }
 
@@ -139,7 +205,7 @@ class MainActivity : Activity() {
                 textSize = 16f
             })
             texts.addView(TextView(this@MainActivity).apply {
-                text = if (item.limit == 0) "제한 없음" else "하루 " + formatLimit(item.limit)
+                text = if (item.limit == 0) "제한 없음" else "하루 " + formatTime(item.limit)
                 textSize = 13f
             })
             row.addView(texts)
