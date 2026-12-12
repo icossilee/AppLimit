@@ -45,6 +45,11 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         })
 
+        root.addView(Button(this).apply {
+            text = "알림 접근 켜기 (재생 정지용)"
+            setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        })
+
         val search = EditText(this).apply {
             hint = "앱 이름으로 검색"
             isSingleLine = true
@@ -200,7 +205,9 @@ class MainActivity : Activity() {
     /** 저장된 설정과 오늘 남은 시간을 팝업으로 보여 줍니다. */
     private fun showStatus() {
         val limited = allItems.filter { LimitStore.getLimitMinutes(this, it.pkg) > 0 }
-        val warning = if (isServiceEnabled()) "" else "⚠ 접근성 권한이 꺼져 있어 사용 시간이 기록되지 않습니다.\n\n"
+        val warning =
+            (if (isServiceEnabled()) "" else "⚠ 접근성 권한이 꺼져 있어 사용 시간이 기록되지 않습니다.\n\n") +
+            (if (isNotificationAccessOn()) "" else "⚠ 알림 접근 권한이 꺼져 있어 한도 도달 시 재생이 멈추지 않습니다.\n\n")
         val body = warning + if (limited.isEmpty()) {
             "설정된 앱이 없습니다."
         } else {
@@ -217,6 +224,14 @@ class MainActivity : Activity() {
             .setMessage(body)
             .setPositiveButton("닫기", null)
             .show()
+    }
+
+    /** 알림 접근 권한(재생 정지용)이 켜져 있는지 확인합니다. */
+    private fun isNotificationAccessOn(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_NOTIFICATION_LISTENERS
+        ).orEmpty()
+        return enabled.contains(packageName)
     }
 
     /** 접근성 서비스(LimitService)가 켜져 있는지 확인합니다. */
