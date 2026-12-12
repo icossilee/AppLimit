@@ -2,8 +2,10 @@ package com.example.applimit
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.AppOpsManager
 import android.content.Intent
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
@@ -18,6 +20,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
 
@@ -26,6 +29,7 @@ class MainActivity : Activity() {
     private val allItems = mutableListOf<AppItem>()
     private val shownItems = mutableListOf<AppItem>()
     private lateinit var listAdapter: AppAdapter
+    private lateinit var checklist: LinearLayout
 
     private companion object {
         const val STEP_MIN = 5
@@ -40,14 +44,12 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
 
-        root.addView(Button(this).apply {
-            text = "접근성 권한 켜기"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        })
+        checklist = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(checklist)
 
         root.addView(Button(this).apply {
-            text = "알림 접근 켜기 (재생 정지용)"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            text = "사용 시간 감시 시작"
+            setOnClickListener { startMonitor() }
         })
 
         val search = EditText(this).apply {
@@ -94,7 +96,74 @@ class MainActivity : Activity() {
         applyFilter("")
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshChecklist()
+        if (hasUsageAccess() && Settings.canDrawOverlays(this)) startMonitor()
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    /** 설정해야 할 권한을 체크리스트로 보여 줍니다. 누르면 해당 설정 화면이 바로 열립니다. */
+    private fun refreshChecklist() {
+        checklist.removeAllViews()
+        addCheckRow("1. 사용 정보 접근", hasUsageAccess()) {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        }
+        addCheckRow("2. 다른 앱 위에 표시", Settings.canDrawOverlays(this)) {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            )
+        }
+        addCheckRow("3. 알림 접근 (재생 정지용)", isNotificationAccessOn()) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+    }
+
+    private fun addCheckRow(title: String, done: Boolean, onOpen: () -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        row.addView(
+            TextView(this).apply {
+                text = (if (done) "✅ " else "⬜ ") + title
+                textSize = 15f
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        row.addView(Button(this).apply {
+            text = if (done) "확인" else "열기"
+            setOnClickListener { onOpen() }
+        })
+        checklist.addView(row)
+    }
+
+    private fun startMonitor() {
+        if (!hasUsageAccess() || !Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "1, 2번 권한을 먼저 켜 주세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startForegroundService(Intent(this, LimitService::class.java))
+    }
+
+    /** 사용 정보 접근 권한이 켜져 있는지 확인합니다. */
+    private fun hasUsageAccess(): Boolean {
+        val appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
+        val mode = appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName
+        )
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /** 알림 접근 권한(재생 정지용)이 켜져 있는지 확인합니다. */
+    private fun isNotificationAccessOn(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_NOTIFICATION_LISTENERS
+        ).orEmpty()
+        return enabled.contains(packageName)
+    }
 
     /** 저장된 설정으로 앱 목록을 만듭니다. */
     private fun loadApps() {
@@ -132,7 +201,6 @@ class MainActivity : Activity() {
     private fun formatLimit(minutes: Int): String =
         if (minutes == 0) "제한 없음" else formatTime(minutes)
 
-    /** 한도를 고르기만 하고, 저장은 저장 버튼에서 합니다. */
     /** − / + 버튼으로 5분씩 고릅니다. 저장은 저장 버튼에서 합니다. */
     private fun pickLimit(item: AppItem) {
         var minutes = item.limit
@@ -204,10 +272,14 @@ class MainActivity : Activity() {
 
     /** 저장된 설정과 오늘 남은 시간을 팝업으로 보여 줍니다. */
     private fun showStatus() {
+        val missing = buildList {
+            if (!hasUsageAccess()) add("사용 정보 접근")
+            if (!Settings.canDrawOverlays(this@MainActivity)) add("다른 앱 위에 표시")
+            if (!isNotificationAccessOn()) add("알림 접근(재생 정지)")
+        }
+        val warning = if (missing.isEmpty()) "" else "⚠ 꺼진 권한: ${missing.joinToString(", ")}\n\n"
+
         val limited = allItems.filter { LimitStore.getLimitMinutes(this, it.pkg) > 0 }
-        val warning =
-            (if (isServiceEnabled()) "" else "⚠ 접근성 권한이 꺼져 있어 사용 시간이 기록되지 않습니다.\n\n") +
-            (if (isNotificationAccessOn()) "" else "⚠ 알림 접근 권한이 꺼져 있어 한도 도달 시 재생이 멈추지 않습니다.\n\n")
         val body = warning + if (limited.isEmpty()) {
             "설정된 앱이 없습니다."
         } else {
@@ -224,23 +296,6 @@ class MainActivity : Activity() {
             .setMessage(body)
             .setPositiveButton("닫기", null)
             .show()
-    }
-
-    /** 알림 접근 권한(재생 정지용)이 켜져 있는지 확인합니다. */
-    private fun isNotificationAccessOn(): Boolean {
-        val enabled = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_NOTIFICATION_LISTENERS
-        ).orEmpty()
-        return enabled.contains(packageName)
-    }
-
-    /** 접근성 서비스(LimitService)가 켜져 있는지 확인합니다. */
-    private fun isServiceEnabled(): Boolean {
-        val enabled = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ).orEmpty()
-        return enabled.contains("$packageName/${LimitService::class.java.name}") ||
-            enabled.contains("$packageName/.LimitService")
     }
 
     private inner class AppAdapter : BaseAdapter() {
