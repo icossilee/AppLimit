@@ -17,6 +17,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.NumberPicker
 import android.widget.TextView
 
 class MainActivity : Activity() {
@@ -123,16 +124,41 @@ class MainActivity : Activity() {
         if (minutes == 0) "제한 없음" else formatTime(minutes)
 
     /** 한도를 고르기만 하고, 저장은 저장 버튼에서 합니다. */
+    /** 시간(시) 휠과 분(5분 단위) 휠로 한도를 고릅니다. 저장은 저장 버튼에서 합니다. */
     private fun pickLimit(item: AppItem) {
-        val options = (0..180 step 5).toList()
-        val labels = options.map { formatLimit(it) }.toTypedArray()
+        val hourPicker = NumberPicker(this).apply {
+            minValue = 0
+            maxValue = 12
+            displayedValues = Array(13) { String.format("%02d시간", it) }
+            value = (item.limit / 60).coerceIn(0, 12)
+        }
+        val minutePicker = NumberPicker(this).apply {
+            minValue = 0
+            maxValue = 11
+            displayedValues = Array(12) { String.format("%02d분", it * 5) }
+            value = ((item.limit % 60) / 5).coerceIn(0, 11)
+        }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            addView(hourPicker, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(minutePicker, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
 
         AlertDialog.Builder(this)
             .setTitle(item.label)
-            .setItems(labels) { _, which ->
-                item.limit = options[which]
+            .setView(content)
+            .setPositiveButton("확인") { _, _ ->
+                item.limit = hourPicker.value * 60 + minutePicker.value * 5
                 listAdapter.notifyDataSetChanged()
             }
+            .setNeutralButton("제한 없음") { _, _ ->
+                item.limit = 0
+                listAdapter.notifyDataSetChanged()
+            }
+            .setNegativeButton("취소", null)
             .show()
     }
 
